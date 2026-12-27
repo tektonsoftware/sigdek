@@ -45,7 +45,7 @@ func TestInitMergesAndRemovesCleanly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(changed) != 7 {
+	if len(changed) != 9 {
 		t.Fatalf("changed %v", changed)
 	}
 	// QA REC-3: line endings pinned for every checkout, and hooks that don't need the exec bit.
@@ -73,6 +73,9 @@ func TestInitMergesAndRemovesCleanly(t *testing.T) {
 			t.Fatalf("%s not registered: %+v", ev, groups)
 		}
 	}
+	if len(cfg.Hooks) != len(adapter.ClaudeCodeEvents) {
+		t.Fatalf("settings.json has %d events, want %d: %s", len(cfg.Hooks), len(adapter.ClaudeCodeEvents), b)
+	}
 	if len(cfg.Hooks["PreToolUse"]) != 2 {
 		t.Fatalf("PreToolUse should keep the guard and add SigDek: %+v", cfg.Hooks["PreToolUse"])
 	}
@@ -82,6 +85,9 @@ func TestInitMergesAndRemovesCleanly(t *testing.T) {
 	again, _ := os.ReadFile(filepath.Join(root, ".claude", "settings.json"))
 	if string(again) != s {
 		t.Fatal("init is not idempotent")
+	}
+	if changed, err := Run(opts); err != nil || len(changed) != 0 {
+		t.Fatalf("a third init changed %v (%v)", changed, err)
 	}
 
 	cur, _ := os.ReadFile(filepath.Join(root, ".cursor", "hooks.json"))
@@ -380,6 +386,18 @@ func TestPluginLauncherStepsAsideForRepoHooks(t *testing.T) {
 		if out, code := plugin.run("{}", env, "hook", "claude-code"); code != 0 || out != "" {
 			t.Errorf("%s: plugin should step aside for the repo's Claude Code hooks: %q", sh, out)
 		}
+		if out, code := plugin.run("{}", env, "hook", "claude-code", adapter.ClaudeCodeSkillEvent); code != 0 || out != "" {
+			t.Errorf("%s: plugin should step aside for the repo's skill command hook: %q", sh, out)
+		}
+		// Set up by sigdek 0.1.2, the repository has no hook for that event: the plugin handles it,
+		// and still steps aside for the others.
+		os.RemoveAll(filepath.Join(project, filepath.FromSlash(SkillDir)))
+		if out, _ := plugin.run("{}", env, "hook", "claude-code", adapter.ClaudeCodeSkillEvent); !strings.Contains(out, "recorder ran") {
+			t.Errorf("%s: plugin stepped aside for a hook the repo doesn't have: %q", sh, out)
+		}
+		if out, _ := plugin.run("{}", env, "hook", "claude-code"); out != "" {
+			t.Errorf("%s: plugin should still step aside for the repo's other hooks: %q", sh, out)
+		}
 		// The repository set up Claude Code only, so the Cursor plugin keeps recording.
 		if out, _ := plugin.run("{}", env, "hook", "cursor", "preToolUse"); !strings.Contains(out, "recorder ran") {
 			t.Errorf("%s: cursor plugin stepped aside without repo Cursor hooks: %q", sh, out)
@@ -536,6 +554,21 @@ func TestPluginsRegisterEveryEvent(t *testing.T) {
 			t.Errorf("claude-code plugin: %s missing or wrong", ev)
 		}
 	}
+	// The event Claude Code 2.1.332 added is in a file of its own, which plugin.json names. In
+	// hooks.json, it would make 2.1.200 drop every hook there, so the plugin would record nothing.
+	cc.Hooks = nil
+	b, err = os.ReadFile("../../plugins/claude-code/hooks/skill-commands.json")
+	if err != nil || json.Unmarshal(b, &cc) != nil {
+		t.Fatalf("claude-code skill-commands.json: %v", err)
+	}
+	if g := cc.Hooks[adapter.ClaudeCodeSkillEvent]; len(cc.Hooks) != 1 || len(g) != 1 || g[0].Hooks[0].Command != `sh "${CLAUDE_PLUGIN_ROOT}/scripts/launch.sh" hook claude-code PreSkillShellCommand; exit 0` {
+		t.Errorf("claude-code plugin: skill-commands.json: %s", b)
+	}
+	var manifest struct{ Hooks string }
+	b, _ = os.ReadFile("../../plugins/claude-code/.claude-plugin/plugin.json")
+	if json.Unmarshal(b, &manifest) != nil || manifest.Hooks != "./hooks/skill-commands.json" {
+		t.Errorf("claude-code plugin.json names hooks %q", manifest.Hooks)
+	}
 	var cu struct {
 		Version int                                   `json:"version"`
 		Hooks   map[string][]struct{ Command string } `json:"hooks"`
@@ -649,9 +682,14 @@ func hookCommands(t *testing.T, root string) (claude []string, cursor map[string
 			Hooks []struct{ Command string } `json:"hooks"`
 		} `json:"hooks"`
 	}
-	b, _ := os.ReadFile(filepath.Join(root, ".claude", "settings.json"))
-	if err := json.Unmarshal(b, &cc); err != nil {
-		t.Fatal(err)
+	for _, f := range []string{".claude/settings.json", SkillDir + "/hooks/hooks.json"} {
+		b, _ := os.ReadFile(filepath.Join(root, filepath.FromSlash(f)))
+		if err := json.Unmarshal(b, &cc); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(cc.Hooks) != len(adapter.ClaudeCodeEvents)+1 {
+		t.Fatalf("%d Claude Code events", len(cc.Hooks))
 	}
 	seen := map[string]bool{}
 	for _, groups := range cc.Hooks {
@@ -667,7 +705,7 @@ func hookCommands(t *testing.T, root string) (claude []string, cursor map[string
 	var cu struct {
 		Hooks map[string][]struct{ Command string } `json:"hooks"`
 	}
-	b, _ = os.ReadFile(filepath.Join(root, ".cursor", "hooks.json"))
+	b, _ := os.ReadFile(filepath.Join(root, ".cursor", "hooks.json"))
 	if err := json.Unmarshal(b, &cu); err != nil {
 		t.Fatal(err)
 	}
@@ -766,12 +804,17 @@ func TestPluginHookCommandsNeverBlock(t *testing.T) {
 			Hooks []struct{ Command string } `json:"hooks"`
 		} `json:"hooks"`
 	}
-	b, _ := os.ReadFile("../../plugins/claude-code/hooks/hooks.json")
-	json.Unmarshal(b, &cc)
+	for _, f := range []string{"hooks.json", "skill-commands.json"} {
+		b, _ := os.ReadFile("../../plugins/claude-code/hooks/" + f)
+		json.Unmarshal(b, &cc) // adds each file's events to the map
+	}
+	if len(cc.Hooks) != len(adapter.ClaudeCodeEvents)+1 {
+		t.Fatalf("%d events", len(cc.Hooks))
+	}
 	var cu struct {
 		Hooks map[string][]struct{ Command string } `json:"hooks"`
 	}
-	b, _ = os.ReadFile("../../plugins/cursor/hooks/hooks.json")
+	b, _ := os.ReadFile("../../plugins/cursor/hooks/hooks.json")
 	json.Unmarshal(b, &cu)
 	for _, sh := range shells(t) {
 		gone := filepath.Join(t.TempDir(), "removed-plugin")
@@ -808,7 +851,8 @@ func TestIgnoredFilesAreNamed(t *testing.T) {
 	}
 	os.WriteFile(filepath.Join(root, ".gitignore"), []byte(".sigdek/\n"), 0o644)
 	got := Ignored(root, paths)
-	if len(got) != len(ourFiles) || !strings.HasPrefix(got[0], ".sigdek/") {
+	// The rule names a folder at any depth, so it covers SkillDir too.
+	if len(got) != len(skillFiles)+len(ourFiles) || !strings.HasPrefix(got[0], SkillDir+"/") || !strings.HasPrefix(got[len(got)-1], ".sigdek/") {
 		t.Fatalf("ignored %v", got)
 	}
 	if Ignored(t.TempDir(), paths) != nil {
@@ -1323,5 +1367,101 @@ func TestReadHookFile(t *testing.T) {
 	}
 	if h := ReadHookFile(t.TempDir(), true); h.Invalid || h.Mentions || h.Commands != 0 {
 		t.Errorf("no file: %+v", h)
+	}
+}
+
+// REC-2: `sigdek init` keeps the hook for commands a skill runs while it loads out of
+// .claude/settings.json, where Claude Code 2.1.331 and older warn about it at every start, and
+// in a small plugin of the project's own. Taking SigDek out leaves the project's skills alone.
+func TestInitSkillHook(t *testing.T) {
+	root := t.TempDir()
+	if HasSkillHook(root) {
+		t.Fatal("an empty project has the hook")
+	}
+	run := func(remove bool, tools ...string) {
+		t.Helper()
+		if _, err := Run(Options{Root: root, Version: "dev", Tools: tools, Remove: remove}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	skills := filepath.Join(root, ".claude", "skills")
+	run(false, "cursor")
+	if _, err := os.Stat(filepath.Join(root, ".claude")); err == nil {
+		t.Fatal("setting up Cursor alone wrote Claude Code files")
+	}
+	run(false, "claude-code")
+	if b, _ := os.ReadFile(filepath.Join(root, ".claude", "settings.json")); strings.Contains(string(b), adapter.ClaudeCodeSkillEvent) {
+		t.Errorf("settings.json names the event:\n%s", b)
+	}
+	if got := sigdekCommands(filepath.Join(root, filepath.FromSlash(SkillDir), "hooks", "hooks.json"), true); len(got) != 1 || got[0].event != adapter.ClaudeCodeSkillEvent || got[0].command != claudeCommand {
+		t.Errorf("hooks.json: %+v", got)
+	}
+	var manifest struct{ Name string }
+	b, _ := os.ReadFile(filepath.Join(root, filepath.FromSlash(SkillDir), ".claude-plugin", "plugin.json"))
+	// Two plugins with one name would leave one's hooks out, and SigDek's own is "sigdek".
+	if json.Unmarshal(b, &manifest) != nil || manifest.Name != "sigdek-hooks" {
+		t.Errorf("plugin.json: %s", b)
+	}
+	if !HasSkillHook(root) {
+		t.Error("the hook init wrote isn't recognised")
+	}
+	if !strings.Contains(Readme(true, ""), SkillDir) || strings.Contains(Readme(false, CursorSh), SkillDir) {
+		t.Error(".sigdek/README.md should describe the folder where Claude Code is set up, and only there")
+	}
+
+	// A repository 0.1.2 set up gains it when init runs again.
+	os.RemoveAll(skills)
+	if HasSkillHook(root) {
+		t.Error("removed, but still reported")
+	}
+	run(false, "claude-code")
+	if !HasSkillHook(root) {
+		t.Error("init didn't add it to a repository already set up")
+	}
+
+	own := filepath.Join(skills, "release", "SKILL.md")
+	os.MkdirAll(filepath.Dir(own), 0o755)
+	os.WriteFile(own, []byte("---\nname: release\n---\n"), 0o644)
+	run(true, "cursor")
+	if !HasSkillHook(root) {
+		t.Error("removing Cursor's hooks removed Claude Code's")
+	}
+	run(true, "claude-code")
+	if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(SkillDir))); !os.IsNotExist(err) {
+		t.Errorf("%s left behind: %v", SkillDir, err)
+	}
+	if _, err := os.Stat(own); err != nil {
+		t.Errorf("the project's own skill: %v", err)
+	}
+	os.RemoveAll(skills)
+	run(false, "claude-code")
+	run(true, "claude-code")
+	if _, err := os.Stat(skills); !os.IsNotExist(err) {
+		t.Errorf("an empty .claude/skills left behind: %v", err)
+	}
+}
+
+// Claude Code gives the project's small plugin a data folder of its own. The project's launcher
+// must not look for the recorder there: it would download a second copy, and miss the first
+// commands meanwhile.
+func TestProjectLauncherIgnoresThePluginDataFolder(t *testing.T) {
+	for _, sh := range shells(t) {
+		project := t.TempDir()
+		if _, err := Run(Options{Root: project, Version: "dev", Tools: []string{"claude-code"}}); err != nil {
+			t.Fatal(err)
+		}
+		home, data := t.TempDir(), t.TempDir()
+		os.WriteFile(filepath.Join(project, ".sigdek", "recorder.lock"), []byte("version=7.0.0\nurl=http://127.0.0.1:9\n"), 0o644)
+		bin := filepath.Join(home, "bin", "7.0.0", "sigdek")
+		os.MkdirAll(filepath.Dir(bin), 0o755)
+		os.WriteFile(bin, []byte("#!/bin/sh\necho ran from the shared cache\n"), 0o755)
+		env := []string{"CLAUDE_PROJECT_DIR=" + project, "CLAUDE_PLUGIN_DATA=" + data, "SIGDEK_HOME=" + home}
+		out, code := runAs(sh, project, claudeCommand, "{}", env)
+		if code != 0 || out != "ran from the shared cache\n" {
+			t.Errorf("%s: exit %d, stdout %q", sh, code, out)
+		}
+		if left, _ := os.ReadDir(data); len(left) != 0 {
+			t.Errorf("%s: wrote to the plugin data folder: %v", sh, left)
+		}
 	}
 }

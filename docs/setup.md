@@ -15,6 +15,8 @@ You should see this on macOS or Linux. For Cursor on Windows, run `npx sigdek in
 ```
 SigDek is set up in this repository. Commit these files:
   .claude/settings.json
+  .claude/skills/.sigdek/.claude-plugin/plugin.json
+  .claude/skills/.sigdek/hooks/hooks.json
   .cursor/hooks.json
   .sigdek/launch.sh
   .sigdek/launch.ps1
@@ -42,7 +44,7 @@ If you aren't in a team yet, signing in asks you to name a new one, which starts
 
 ## 3. Start a new session
 
-Start a new Claude Code or Cursor session in the project's top folder, and work as usual. A session that was already open may not have picked up the new hooks.
+Start a new Claude Code or Cursor session in the project's top folder, trust the folder if Claude Code asks, and work as usual. A session that was already open may not have picked up the new hooks.
 
 ## Did it work?
 

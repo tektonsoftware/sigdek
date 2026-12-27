@@ -707,3 +707,86 @@ func TestClaudeCodeInputIsNeverMistakenForCursor(t *testing.T) {
 		}
 	}
 }
+
+// REC-2: a shell command that a skill runs while it loads reaches the hook only as
+// PreSkillShellCommand. A Block rule refuses it in that event's own answer; an allowed one is
+// recorded once, as attempted, because no later event says whether it ran. The input is what
+// Claude Code 2.1.358 sends.
+func TestSkillCommands(t *testing.T) {
+	dir := repo(t)
+	skill := func(tool, cmd string, extra map[string]any) Result {
+		in := map[string]any{
+			"tool_name": tool, "tool_input": map[string]any{"command": cmd}, "tool_use_id": "toolu_1:preamble-0",
+			"command_name": "release", "command_source": "projectSettings", "invoked_by": "claude",
+		}
+		for k, v := range extra {
+			in[k] = v
+		}
+		return ClaudeCode(payload(dir, ClaudeCodeSkillEvent, in), ctx())
+	}
+	for _, tool := range []string{"Bash", "PowerShell"} {
+		res := skill(tool, "npm run migrate -- --env=production", nil)
+		var out struct {
+			HookSpecificOutput struct {
+				HookEventName, PermissionDecision, PermissionDecisionReason string
+			} `json:"hookSpecificOutput"`
+		}
+		if err := json.Unmarshal(res.Stdout, &out); err != nil {
+			t.Fatalf("%s: stdout not JSON: %q", tool, res.Stdout)
+		}
+		h := out.HookSpecificOutput
+		if h.HookEventName != "PreSkillShellCommand" || h.PermissionDecision != "deny" || !strings.Contains(h.PermissionDecisionReason, "Ask in #platform first.") {
+			t.Errorf("%s: decision: %+v", tool, h)
+		}
+		sealed(t, res.Record)
+		if r := res.Record; r.Outcome != "denied_by_rule" || r.Rule != "no-prod-db" || r.Action.Kind != "shell" || r.Action.Name != tool {
+			t.Errorf("%s: blocked record: %+v", tool, r)
+		}
+
+		res = skill(tool, "npm test", nil)
+		if res.Stdout != nil || res.Record == nil || res.Flush || res.Urgent {
+			t.Fatalf("%s: allowed: %+v", tool, res)
+		}
+		sealed(t, res.Record)
+		if r := res.Record; r.Outcome != "attempted" || r.Rule != "" || r.Action.Kind != "shell" || r.Action.Name != tool || r.Action.Command != "npm test" || r.DurationMS != nil {
+			t.Errorf("%s: allowed record: %+v", tool, r)
+		}
+	}
+
+	// A Flag rule marks it, and secrets are stripped, as for any command.
+	if r := skill("Bash", "git push --force", nil).Record; r.Outcome != "attempted" || r.Rule != "force-push" {
+		t.Errorf("flagged: %+v", r)
+	}
+	if r := skill("Bash", "curl -H 'Authorization: Bearer abcdef0123456789abcdef' https://api.example", nil).Record; r.Redactions != 1 || strings.Contains(r.Action.Command, "abcdef0123456789") {
+		t.Errorf("redacted: %+v", r.Action)
+	}
+	// One that changes SigDek's own setup carries the setup rule and uploads before it runs.
+	if res := skill("Bash", "sudo rm -rf .sigdek", nil); res.Record.Outcome != "attempted" || res.Record.Rule != "sigdek-setup-shell" || !res.Flush || !res.Urgent {
+		t.Errorf("setup change: %+v", res)
+	}
+	if r := skill("Bash", "npm test", map[string]any{"agent_id": "a1", "agent_type": "Explore"}).Record; r.Subagent == nil || r.Subagent.ID != "a1" {
+		t.Errorf("in a subagent: %+v", r)
+	}
+	// Cursor runs Claude Code's hooks too; its events aren't Claude Code's.
+	if res := skill("Bash", "npm run migrate -- --env=production", map[string]any{"cursor_version": "3.0"}); !res.StandAside || res.Record != nil || res.Stdout != nil {
+		t.Errorf("from Cursor: %+v", res)
+	}
+}
+
+// The file SigDek adds for that event is SigDek's own setup: the built-in rules flag an edit to
+// it, or its removal, as they do for the other hook files.
+func TestSkillHookFileIsSetup(t *testing.T) {
+	dir := repo(t)
+	for _, f := range []string{"hooks/hooks.json", ".claude-plugin/plugin.json"} {
+		in := map[string]any{"tool_name": "Edit", "tool_input": map[string]any{"file_path": filepath.Join(dir, ".claude", "skills", ".sigdek", filepath.FromSlash(f))}}
+		if res := ClaudeCode(payload(dir, "PreToolUse", in), ctx()); res.Record == nil || res.Record.Outcome != "attempted" || res.Record.Rule != "sigdek-setup" {
+			t.Errorf("editing %s: %+v", f, res.Record)
+		}
+	}
+	for _, cmd := range []string{"rm -rf .claude/skills/.sigdek", "echo '{}' > .claude/skills/.sigdek/hooks/hooks.json"} {
+		in := map[string]any{"tool_name": "Bash", "tool_input": map[string]any{"command": cmd}}
+		if res := ClaudeCode(payload(dir, "PreToolUse", in), ctx()); res.Record == nil || res.Record.Rule != "sigdek-setup-shell" {
+			t.Errorf("%s: %+v", cmd, res.Record)
+		}
+	}
+}

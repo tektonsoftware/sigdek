@@ -357,6 +357,66 @@ var ourFiles = []struct {
 	mode os.FileMode
 }{{"launch.sh", 0o755}, {"launch.ps1", 0o644}, {"recorder.lock", 0o644}, {"README.md", 0o644}, {".gitattributes", 0o644}}
 
+// SkillDir holds a Claude Code plugin with one hook, for the shell commands a skill runs while it
+// loads (adapter.ClaudeCodeSkillEvent). Claude Code loads a plugin folder it finds in a
+// project's .claude/skills, with nothing to install, once the person has trusted the project.
+// The hook can't be in .claude/settings.json: that file is shared, and Claude Code 2.1.331 and
+// older open a warning at every start when it names an event they don't know. In a plugin's hook
+// file they ignore it. The folder is named .sigdek so that the built-in sigdek-setup rules, which
+// each team has its own copy of, flag changes to it too.
+const SkillDir = ".claude/skills/.sigdek"
+
+// skillFiles are the files of that plugin, relative to the project's top folder.
+var skillFiles = []struct {
+	name string
+	data string
+}{
+	{SkillDir + "/.claude-plugin/plugin.json", `{
+  "name": "sigdek-hooks",
+  "description": "SigDek's hook for shell commands that skills run while they load. Written by sigdek init; see .sigdek/README.md.",
+  "version": "1.0.0",
+  "author": {
+    "name": "Tekton Software"
+  }
+}
+`},
+	{SkillDir + "/hooks/hooks.json", skillHooks()},
+}
+
+func skillHooks() string {
+	hook := newObject()
+	hook.set("type", "command")
+	hook.set("command", claudeCommand)
+	hook.set("timeout", hookTimeout)
+	hb, _ := hook.marshal()
+	group := newObject()
+	group.set("hooks", []json.RawMessage{hb})
+	gb, _ := group.marshal()
+	events := newObject()
+	appendList(events, adapter.ClaudeCodeSkillEvent, gb)
+	eb, _ := events.marshal()
+	file := newObject()
+	file.set("hooks", json.RawMessage(eb))
+	b, _ := file.marshal()
+	return string(b)
+}
+
+// HasSkillHook reports whether the project at root has SigDek's hook for the commands a skill
+// runs while it loads. One set up by sigdek 0.1.2 or older doesn't.
+func HasSkillHook(root string) bool {
+	for _, f := range skillFiles {
+		if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(f.name))); err != nil {
+			return false
+		}
+	}
+	for _, c := range sigdekCommands(filepath.Join(root, filepath.FromSlash(SkillDir), "hooks", "hooks.json"), true) {
+		if c.event == adapter.ClaudeCodeSkillEvent {
+			return true
+		}
+	}
+	return false
+}
+
 // Run writes or removes the hook files and returns the paths it changed. Every change is
 // worked out and every target checked before anything is written, so a bad settings file,
 // a failed checksum fetch or an unwritable folder leaves the repository as it was. If a
@@ -387,13 +447,25 @@ func Run(o Options) ([]string, error) {
 			plan = append(plan, *c)
 			after[c.path] = c.data
 		}
+		if t != "claude-code" {
+			continue
+		}
+		for _, f := range skillFiles {
+			path := filepath.Join(o.Root, filepath.FromSlash(f.name))
+			if !o.Remove {
+				plan = append(plan, change{path: path, data: []byte(f.data), mode: 0o644})
+			} else if _, err := os.Lstat(path); err == nil {
+				plan = append(plan, change{path: path, remove: true})
+				after[path] = nil
+			}
+		}
 	}
 
 	dir := filepath.Join(o.Root, ".sigdek")
 	if o.Remove {
 		// The launchers go too once no hook file uses them any more.
 		used := false
-		for _, p := range []string{filepath.Join(o.Root, ".claude", "settings.json"), filepath.Join(o.Root, ".cursor", "hooks.json")} {
+		for _, p := range []string{filepath.Join(o.Root, ".claude", "settings.json"), filepath.Join(o.Root, filepath.FromSlash(SkillDir), "hooks", "hooks.json"), filepath.Join(o.Root, ".cursor", "hooks.json")} {
 			b, planned := after[p]
 			if !planned {
 				b, _ = os.ReadFile(p)
@@ -437,7 +509,10 @@ func Run(o Options) ([]string, error) {
 		}
 	}
 	if o.Remove {
-		_ = os.Remove(dir) // only succeeds when empty
+		skill := filepath.Join(o.Root, filepath.FromSlash(SkillDir))
+		for _, d := range []string{dir, filepath.Join(skill, ".claude-plugin"), filepath.Join(skill, "hooks"), skill, filepath.Dir(skill)} {
+			_ = os.Remove(d) // only succeeds when empty
+		}
 	}
 	return done, nil
 }
@@ -450,6 +525,9 @@ func Committed(tools []string) []string {
 		switch t {
 		case "claude-code":
 			out = append(out, ".claude/settings.json")
+			for _, f := range skillFiles {
+				out = append(out, f.name)
+			}
 		case "cursor":
 			out = append(out, ".cursor/hooks.json")
 		}
@@ -928,6 +1006,12 @@ Claude Code's hooks, in .claude/settings.json, run the launcher for each event:
 
 ` + "`; exit 0`" + ` means the command never stops the agent, even when the launcher is missing.
 On Windows, Claude Code runs it through Git Bash.
+
+One hook is in a file of its own, in .claude/skills/.sigdek: the one for shell commands that a
+skill or slash command runs while it loads. Claude Code 2.1.332 added its event, and older
+versions show a warning at every start when .claude/settings.json names it. Claude Code loads
+that folder as a plugin named sigdek-hooks, once you have trusted this project; there is
+nothing to install. Older versions ignore it, so they neither check nor record those commands.
 `)
 	}
 	ev := "preToolUse"

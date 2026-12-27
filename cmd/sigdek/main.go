@@ -277,8 +277,10 @@ func runInit(home string, args []string) error {
 		var add []string
 		for _, p := range ignored {
 			fmt.Println("  " + p)
-			if strings.HasPrefix(p, ".sigdek/") {
-				p = ".sigdek"
+			for _, dir := range []string{".sigdek", initcmd.SkillDir} {
+				if strings.HasPrefix(p, dir+"/") {
+					p = dir
+				}
 			}
 			if len(add) == 0 || add[len(add)-1] != p {
 				add = append(add, p)

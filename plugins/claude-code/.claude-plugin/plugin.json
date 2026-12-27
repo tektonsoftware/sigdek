@@ -8,6 +8,7 @@
   "repository": "https://github.com/tektonsoftware/sigdek",
   "license": "Apache-2.0",
   "keywords": ["audit", "compliance", "soc2", "evidence", "security", "hooks"],
+  "hooks": "./hooks/skill-commands.json",
   "icon": "./assets/icon.png",
   "documentationUrl": "https://sigdek.com/docs/",
   "supportUrl": "https://sigdek.com/docs/#troubleshooting",

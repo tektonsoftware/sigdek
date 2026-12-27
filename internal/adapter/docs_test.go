@@ -309,3 +309,34 @@ func TestDocsMCPNames(t *testing.T) {
 		}
 	}
 }
+
+// REC-2: what the docs say about commands a skill runs while it loads. TestSkillCommands checks
+// the hook, and scripts/agent-check/skills.mjs a real session.
+func TestDocsSkillCommands(t *testing.T) {
+	const plugin = "plugins/claude-code/README.md"
+	docSays(t, "Shell commands that a Claude Code skill or slash command runs while it loads meet Block and Flag rules, and are recorded, only from recorder 0.1.3 with Claude Code 2.1.332 or later. Older versions of Claude Code run them without telling SigDek.", security, rulesDoc, plugin)
+	docSays(t, "a headless run (`claude -p`) doesn't ask, so in a folder you haven't trusted, these commands run unchecked and unrecorded.", security, rulesDoc, recording)
+	docSays(t, "its one record says Attempted, not that it ran", recording)
+
+	in := map[string]any{"tool_name": "Bash", "tool_input": map[string]any{"command": "echo hello"}}
+	if r := ClaudeCode(payload(repo(t), ClaudeCodeSkillEvent, in), withRules()).Record; r == nil || r.Outcome != "attempted" {
+		t.Errorf("record: %+v", r)
+	}
+}
+
+// REC-3: the docs say the model is recorded in interactive sessions only. Claude Code names it at
+// the start of those; in a headless session only its tool events do, which SigDek doesn't read.
+func TestDocsClaudeCodeModel(t *testing.T) {
+	docSays(t, "for Claude Code, the model in interactive sessions only", recording)
+	dir := repo(t)
+	if r := ClaudeCode(payload(dir, "SessionStart", map[string]any{"source": "startup", "model": "claude-example"}), ctx()).Record; r.Model == nil || *r.Model == nil {
+		t.Errorf("interactive session start: %+v", r)
+	}
+	if r := ClaudeCode(payload(dir, "SessionStart", map[string]any{"source": "startup"}), ctx()).Record; r.Model != nil && *r.Model != nil {
+		t.Errorf("headless session start: %q", **r.Model)
+	}
+	in := map[string]any{"tool_name": "Bash", "tool_input": map[string]any{"command": "ls"}, "model": "claude-example"}
+	if r := ClaudeCode(payload(dir, "PostToolUse", in), ctx()).Record; r.Model != nil && *r.Model != nil {
+		t.Errorf("a tool event's model is recorded now; update the docs")
+	}
+}

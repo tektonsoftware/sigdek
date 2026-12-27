@@ -102,3 +102,34 @@ func TestCommandToolsAndSearchesMeetBlockRules(t *testing.T) {
 		t.Fatalf("records:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
 }
+
+// REC-2 through the binary: a skill's command meets the Block rule, and an allowed one leaves
+// one record. The plugin's hook also passes the event's name as an argument.
+func TestSkillCommandsMeetBlockRules(t *testing.T) {
+	home, dir := sigdekHome(t), repoDir(t)
+	rules.Save(config.RulesPath(home), rules.Set{Version: 1, Rules: []rules.Rule{{ID: "bbv-block", Effect: rules.Deny, Kinds: []string{"shell"}, Command: "*bbv-block-me*"}}})
+	for _, args := range [][]string{{"claude-code"}, {"claude-code", "PreSkillShellCommand"}} {
+		in := func(cmd string) string {
+			return cc(dir, "PreSkillShellCommand", `,"tool_name":"Bash","tool_input":{"command":"`+cmd+`"},"command_name":"release","invoked_by":"user"`)
+		}
+		if r := runHook(t, home, args, in("echo bbv-block-me")); r.code != 0 || !strings.Contains(r.out, `"permissionDecision":"deny"`) || !strings.Contains(r.out, `"hookEventName":"PreSkillShellCommand"`) {
+			t.Errorf("%v blocked: %+v", args, r)
+		}
+		if r := runHook(t, home, args, in("echo hello")); r.code != 0 || r.out != "" {
+			t.Errorf("%v allowed: %+v", args, r)
+		}
+	}
+	var got []string
+	store.New(home).ReadFrom(store.Cursor{}, func(l store.Line) bool {
+		var r struct {
+			Outcome string
+			Action  struct{ Command string }
+		}
+		json.Unmarshal(l.Raw, &r)
+		got = append(got, r.Outcome+" "+r.Action.Command)
+		return true
+	})
+	if want := "denied_by_rule echo bbv-block-me|attempted echo hello"; strings.Join(got, "|") != want+"|"+want {
+		t.Errorf("records: %q", got)
+	}
+}

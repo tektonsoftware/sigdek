@@ -316,6 +316,12 @@ func lookAtFolder(e statusEnv) folder {
 			"(an old branch, a deleted .sigdek) could block the agent.",
 			"Next: run `sigdek init` again in "+top+" and commit the change."))
 	}
+	if cc && atRoot && f.plugin == "" && !initcmd.HasSkillHook(root) {
+		// Set up by sigdek 0.1.2 or older. SigDek's own plugin, when it is on, handles these
+		// commands here: it steps aside for them only where the project has the hook.
+		f.checks = append(f.checks, todo("Shell commands that a skill runs while it loads aren't checked or recorded here",
+			"Next: run `sigdek init` again in "+top+" and commit the change."))
+	}
 	return f
 }
 

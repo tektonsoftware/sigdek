@@ -4,11 +4,15 @@
 
 SigDek writes one record (see [the schema](../schema/agent-event.v1.schema.json)) for each action an agent takes, once it has run, failed or been refused, and for each session start and end, prompt, subagent and settings change.
 
-A record holds the person, device, agent tool, session and repository; the agent's model and version where the agent reports them (Cursor reports both; Claude Code reports only the model, and sends none in headless runs such as `claude -p`); and, for an action, its kind, the tool's name, the command or file path, the outcome, how long it took, and which of your team's rules matched.
+A record holds the person, device, agent tool, session and repository; the agent's model and version (for Cursor, as Cursor reports them; for Claude Code, the model in interactive sessions only, so not for a headless run such as `claude -p`, and no version); and, for an action, its kind, the tool's name, the command or file path, the outcome, how long it took, and which of your team's rules matched.
 
 Some hook events write nothing on purpose: the check before a tool runs (unless a rule blocks it, the action is recorded after it runs) and the end of each turn. So an action someone declines at the agent's permission prompt leaves no record: Claude Code runs no hook after a decline, and Cursor documents none (if Cursor does report a decline, as a `permission_denied` failure, SigDek records the action as refused).
 
-The exception is an action that changes SigDek's own setup, such as deleting `.sigdek`, `sigdek logout` or editing the hook files. It may leave nothing behind to record it afterwards, so it is recorded as Attempted when the agent asks to run it (it may still be declined, which leaves no later trace) and, on a signed-in machine, uploaded before the agent goes ahead, waiting at most about a second. If a hook still runs once it is done, a second record says whether it ran, failed or was refused.
+Two kinds of action are recorded before they run, as Attempted.
+
+The first is an action that changes SigDek's own setup, such as deleting `.sigdek`, `sigdek logout` or editing the hook files. It may leave nothing behind to record it afterwards, so it is recorded when the agent asks to run it (it may still be declined, which leaves no later trace) and, on a signed-in machine, uploaded before the agent goes ahead, waiting at most about a second. If a hook still runs once it is done, a second record says whether it ran, failed or was refused.
+
+The second is a shell command that a Claude Code skill or slash command runs while it loads (`` !`command` `` in its file). Claude Code runs a hook before such a command and none after it, so its one record says Attempted, not that it ran: it may have failed, or Claude Code may have run none of the skill's commands because it refused one of them. A command a Block rule stops is recorded as blocked. This needs recorder 0.1.3 and Claude Code 2.1.332 or later. Older versions of Claude Code run these commands without telling SigDek, so they leave no record. In a project set up with `sigdek init`, Claude Code also has to trust the project's folder. It asks in an interactive session; a headless run (`claude -p`) doesn't ask, so in a folder you haven't trusted, these commands run unchecked and unrecorded.
 
 Events that arrive but can't be recorded are listed in `~/.sigdek/errors.log`.
 

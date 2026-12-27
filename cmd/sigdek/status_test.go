@@ -195,6 +195,12 @@ func TestStatusForATeamProject(t *testing.T) {
 	c.lacks("sigdek flush")
 	os.Remove(config.TokenRejected(c.env.home))
 
+	// REC-2: a project sigdek 0.1.2 set up has no hook for commands a skill runs while it loads.
+	const noSkillHook = "[ ] Shell commands that a skill runs while it loads aren't checked or recorded here\n    Next: run `sigdek init` again in "
+	c.lacks(noSkillHook)
+	os.RemoveAll(filepath.Join(c.root, filepath.FromSlash(initcmd.SkillDir)))
+	c.has(ccRecords, noSkillHook)
+
 	// Started in a subfolder, the project's hooks don't run.
 	sub := filepath.Join(c.root, "packages", "web")
 	os.MkdirAll(sub, 0o755)

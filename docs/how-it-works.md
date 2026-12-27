@@ -51,6 +51,8 @@ With the plugin installed and `sigdek init` in a repository, the plugin steps as
 
 Only hook events step aside. A command you run through the plugin, such as `/sigdek:connect`, runs in a repository set up with `sigdek init` too, wherever the plugin can run (on Windows, only with Git Bash).
 
+Commands a skill runs while it loads have a hook of their own. `sigdek init` writes it to `.claude/skills/.sigdek`, a small plugin named `sigdek-hooks` that Claude Code loads from the project once you trust the folder, with nothing to install. It isn't in `.claude/settings.json` because Claude Code 2.1.331 and older warn at every start when that file, which the whole team shares, names an event they don't know. In a project set up by sigdek 0.1.2 or older, which has no such hook, SigDek's own plugin handles these commands if you have it; otherwise run `sigdek init` again, and `sigdek status` says so.
+
 ## Line endings, and a missing launcher
 
 `.sigdek/.gitattributes` keeps the launchers' line endings right on Windows checkouts, and keeps filters such as Git LFS off them. Hooks run the launcher with `sh` (or PowerShell), so it needs no exec bit.

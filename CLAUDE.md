@@ -27,6 +27,7 @@ A hook must never block or break the agent by accident.
 - **Always exit 0.** Write to stdout only for a deny, or for Cursor's JSON answer.
 - **Hook commands, in `internal/initcmd/initcmd.go` and in both plugins' hook files:**
   - Claude Code: `sh "$CLAUDE_PROJECT_DIR/.sigdek/launch.sh" hook claude-code; exit 0`
+  - Claude Code's `PreSkillShellCommand` (a command a skill runs while it loads) is kept out of `.claude/settings.json` and the plugin's `hooks.json`: 2.1.331 and older warn at every start about an event they don't know in a settings file, and 2.1.200 drops a plugin's whole hook file over it. `init` writes it to a small in-repository plugin, `.claude/skills/.sigdek`, and the plugin to `hooks/skill-commands.json`. Put any newer event there too.
   - Cursor has three forms, chosen by `ChooseCursorForm` from `DefaultCursorForm` (sh), the flags and what the project already has:
     - **sh** (default on macOS and Linux, `--sh`): `sh .sigdek/launch.sh hook cursor <event> | grep '^{' || echo '<safe answer>'`. Cursor always gets an answer, even from a missing, empty, directory or Git LFS-pointer launcher.
     - **dual** (`init` run on Windows, `--windows`, or kept once a project has it; `dualCommand`): one string that sh reads as the sh form and PowerShell reads as a call to launch.ps1, falling back to inherited stdin when nothing is piped. Both halves always answer. Windows PowerShell 5.1 has no `||`, which is why it exists. Not yet tried in real Cursor on Windows.
@@ -41,7 +42,7 @@ A hook must never block or break the agent by accident.
 - **Speed:** the budget is 50 ms p95 from start to exit (120 ms on Windows CI); typical is about 6–8 ms.
   - Keep work off the hook path: build a record only when a rule matches or one will be written.
   - Uploads run in a separate process. The one exception is the early record of an action that changes SigDek's own setup, uploaded in the hook within about 1 s.
-- **Outcomes:** `ran`, `failed`, `denied_by_rule`, `denied`, `attempted`. "Attempted" is recorded before an action that changes SigDek's own setup; the later hook, if any, adds the result.
+- **Outcomes:** `ran`, `failed`, `denied_by_rule`, `denied`, `attempted`. "Attempted" is recorded before an action that changes SigDek's own setup (the later hook, if any, adds the result), and for an allowed command a skill runs while it loads, since no hook follows it.
 
 ## Code rules
 

@@ -457,7 +457,7 @@ func TestInitWarnsAboutIgnoredFiles(t *testing.T) {
 	cmd.Dir = dir
 	out, err := cmd.CombinedOutput()
 	if err != nil || !strings.Contains(string(out), "Warning: git ignores these files") ||
-		!strings.Contains(string(out), "  .sigdek/launch.sh\n") || !strings.Contains(string(out), "`git add -f .sigdek`") {
+		!strings.Contains(string(out), "  .sigdek/launch.sh\n") || !strings.Contains(string(out), "`git add -f .claude/skills/.sigdek .sigdek`") {
 		t.Fatalf("init: %v\n%s", err, out)
 	}
 }

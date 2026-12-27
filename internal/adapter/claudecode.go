@@ -9,14 +9,22 @@ import (
 	"github.com/tektonsoftware/sigdek/internal/rules"
 )
 
-// ClaudeCodeEvents are the hook events SigDek registers for Claude Code.
+// ClaudeCodeEvents are the hook events SigDek registers in .claude/settings.json, and in its
+// plugin's hooks/hooks.json. ClaudeCodeSkillEvent is registered apart from them.
 var ClaudeCodeEvents = []string{
 	"SessionStart", "SessionEnd", "UserPromptSubmit", "PreToolUse", "PostToolUse",
 	"PostToolUseFailure", "PermissionDenied", "SubagentStart", "SubagentStop", "Stop", "ConfigChange",
 }
 
+// ClaudeCodeSkillEvent fires before a shell command that a skill or slash command runs while it
+// loads, for which Claude Code runs no PreToolUse hook. It is new in Claude Code 2.1.332, and an
+// older version mustn't find it in the files that hold the other events: 2.1.331 opens a warning
+// at every start when .claude/settings.json names it, and 2.1.200 loads none of a plugin's hook
+// file that names it. So `sigdek init` and the plugin each keep it in a hook file of its own.
+const ClaudeCodeSkillEvent = "PreSkillShellCommand"
+
 // ClaudeCode handles one Claude Code hook event. Claude Code adds stdout to the model's
-// context on some events, so Stdout is only ever set for a PreToolUse denial.
+// context on some events, so Stdout is only ever set for a denial.
 func ClaudeCode(raw []byte, ctx Context) Result {
 	p, err := decodePayload(raw, !ctx.Partial)
 	if err != nil {
@@ -71,13 +79,22 @@ func ClaudeCode(raw []byte, ctx Context) Result {
 		if deny == nil {
 			return preRecord(r, setup)
 		}
-		blocked(r, views[0], deny, toolInput)
-		out, _ := json.Marshal(map[string]any{"hookSpecificOutput": map[string]any{
-			"hookEventName":            "PreToolUse",
-			"permissionDecision":       "deny",
-			"permissionDecisionReason": denyMessage(deny),
-		}})
-		return Result{Record: r, Stdout: append(out, '\n')}
+		return refuse(r, name, views[0], deny, toolInput)
+	case ClaudeCodeSkillEvent:
+		// The only event for this command: no hook runs once it is done. So an allowed one is
+		// recorded here, as attempted and never as ran: it can still fail, and Claude Code may run
+		// none of a skill's commands because its permission rules refuse one of them.
+		r := rec("action")
+		views := action(r)
+		if deny := ctx.Rules.MatchAny(views, rules.Deny); deny != nil {
+			return refuse(r, name, views[0], deny, toolInput)
+		}
+		if setup := ctx.Rules.MatchSetupAny(views); setup != nil {
+			return preRecord(r, setup)
+		}
+		r.Outcome = "attempted"
+		applyRule(r, views, ctx.Rules)
+		return Result{Record: r}
 	case "PostToolUse", "PostToolUseFailure", "PermissionDenied":
 		r := rec("action")
 		views := action(r)
@@ -119,6 +136,17 @@ func ClaudeCode(raw []byte, ctx Context) Result {
 	default:
 		return Result{Drop: fmt.Sprintf("Claude Code event %q is not one SigDek records", name)}
 	}
+}
+
+// refuse stops a command or tool call that a Block rule matched, in answer to the hook event evt.
+func refuse(r *event.Record, evt string, view *event.Action, deny *rules.Rule, toolInput json.RawMessage) Result {
+	blocked(r, view, deny, toolInput)
+	out, _ := json.Marshal(map[string]any{"hookSpecificOutput": map[string]any{
+		"hookEventName":            evt,
+		"permissionDecision":       "deny",
+		"permissionDecisionReason": denyMessage(deny),
+	}})
+	return Result{Record: r, Stdout: append(out, '\n')}
 }
 
 // fromCursor reports whether input sent to SigDek's Claude Code hook came from Cursor, which

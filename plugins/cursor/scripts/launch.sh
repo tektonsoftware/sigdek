@@ -32,11 +32,17 @@ ARG1=${1:-}
 # session started in, and Cursor reads .cursor/hooks.json from the workspace root, so an agent
 # started in a subdirectory of a SigDek repository runs no repository hooks. Only hook events
 # step aside: a command a person runs through the plugin, such as `login`, always runs.
+#
+# `sigdek init` keeps its hook for commands a skill runs while it loads in a small plugin inside
+# the project (.claude/skills/.sigdek), which a project set up before 0.1.3 lacks; there, this
+# plugin still handles them. Claude Code gives that small plugin a data folder too, but it runs
+# the project's own launcher, which uses the same recorder as the project's other hooks.
 case "$DIR" in
-  .sigdek | */.sigdek) ;;
+  .sigdek | */.sigdek) CLAUDE_PLUGIN_DATA= ;;
   *)
     if [ "${1:-}" = hook ]; then
       if [ "${2:-}" = cursor ]; then P=${CURSOR_PROJECT_DIR:-$PWD} F=.cursor/hooks.json; else P=${CLAUDE_PROJECT_DIR:-$PWD} F=.claude/settings.json; fi
+      if [ "${3:-}" = PreSkillShellCommand ]; then F=.claude/skills/.sigdek/hooks/hooks.json; fi
       if [ -f "$P/.sigdek/launch.sh" ] && [ -f "$P/$F" ] && grep -q 'sigdek/launch\.' "$P/$F" 2>/dev/null; then exit 0; fi
     fi
     ;;
