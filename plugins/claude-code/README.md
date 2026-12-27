@@ -43,7 +43,7 @@ Secrets (cloud keys, tokens, passwords in URLs and flags, private keys) are stri
 
 ## Limits
 
-- Anyone using the machine can switch SigDek off: uninstall or disable the plugin, turn off hooks, or set `SIGDEK_BIN`. SigDek doesn't hide that. The built-in rules flag an agent editing SigDek's own setup, and your team's recorder coverage shows a machine that goes silent for two or more working days.
+- Anyone using the machine can switch SigDek off: uninstall or disable the plugin, turn off hooks, or set `SIGDEK_BIN`. SigDek doesn't hide that. The built-in rules flag an agent editing SigDek's own setup, though not one that turns a plugin off with `claude plugin disable`, and your team's recorder coverage shows a machine that goes silent for two or more working days.
 - Block rules check what the agent asks for; they aren't a sandbox. A command put together at run time, such as `X=rm; $X -rf`, can't be seen through.
 - Files attached to a prompt with @ aren't recorded.
 - Shell commands that a Claude Code skill or slash command runs while it loads meet Block and Flag rules, and are recorded, only from recorder 0.1.3 with Claude Code 2.1.332 or later. Older versions of Claude Code run them without telling SigDek. An allowed one is recorded as `attempted`, because Claude Code doesn't say afterwards whether it ran.

@@ -511,7 +511,11 @@ func Run(o Options) ([]string, error) {
 	if o.Remove {
 		skill := filepath.Join(o.Root, filepath.FromSlash(SkillDir))
 		for _, d := range []string{dir, filepath.Join(skill, ".claude-plugin"), filepath.Join(skill, "hooks"), skill, filepath.Dir(skill)} {
-			_ = os.Remove(d) // only succeeds when empty
+			// Only an empty folder goes. A link stays, whatever is behind it: os.Remove would
+			// delete the link itself, and a project's .claude/skills is often one.
+			if st, err := os.Lstat(d); err == nil && st.IsDir() {
+				_ = os.Remove(d)
+			}
 		}
 	}
 	return done, nil
@@ -544,6 +548,16 @@ func Committed(tools []string) []string {
 func Ignored(root string, paths []string) []string {
 	cmd := exec.Command("git", append([]string{"-C", root, "check-ignore", "--"}, paths...)...)
 	out, err := cmd.Output() // exit 1: nothing is ignored
+	var exit *exec.ExitError
+	if errors.As(err, &exit) && exit.ExitCode() > 1 && len(paths) > 1 {
+		// Git refuses the whole list over one path it can't answer for, such as one behind a
+		// linked .claude/skills. Ask about each, so the others are still reported.
+		var ignored []string
+		for _, p := range paths {
+			ignored = append(ignored, Ignored(root, []string{p})...)
+		}
+		return ignored
+	}
 	if err != nil && len(out) == 0 {
 		return nil
 	}

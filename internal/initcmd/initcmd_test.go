@@ -1465,3 +1465,61 @@ func TestProjectLauncherIgnoresThePluginDataFolder(t *testing.T) {
 		}
 	}
 }
+
+// linkedSkills makes a repository whose .claude/skills is a link to .agents/skills, which holds
+// a skill of the project's own.
+func linkedSkills(t *testing.T) (root, link string) {
+	t.Helper()
+	root = t.TempDir()
+	if out, err := exec.Command("git", "init", "-q", root).CombinedOutput(); err != nil {
+		t.Skipf("git: %v %s", err, out)
+	}
+	os.MkdirAll(filepath.Join(root, ".claude"), 0o755)
+	os.MkdirAll(filepath.Join(root, ".agents", "skills", "mine"), 0o755)
+	os.WriteFile(filepath.Join(root, ".agents", "skills", "mine", "SKILL.md"), []byte("mine\n"), 0o644)
+	link = filepath.Join(root, ".claude", "skills")
+	if err := os.Symlink(filepath.Join("..", ".agents", "skills"), link); err != nil {
+		t.Skipf("symlinks: %v", err)
+	}
+	return root, link
+}
+
+// init --remove takes out its own files and leaves the project's link, even when
+// nothing else is behind it.
+func TestInitRemoveKeepsALinkedSkillsFolder(t *testing.T) {
+	for _, alone := range []bool{false, true} {
+		root, link := linkedSkills(t)
+		if alone {
+			os.RemoveAll(filepath.Join(root, ".agents", "skills", "mine"))
+		}
+		o := Options{Root: root, Version: "dev", Tools: []string{"claude-code"}}
+		if _, err := Run(o); err != nil {
+			t.Fatal(err)
+		}
+		if !HasSkillHook(root) {
+			t.Fatal("init wrote no skill hook through the link")
+		}
+		o.Remove = true
+		if _, err := Run(o); err != nil {
+			t.Fatal(err)
+		}
+		if st, err := os.Lstat(link); err != nil || st.Mode()&os.ModeSymlink == 0 {
+			t.Errorf("alone=%v: --remove took the project's .claude/skills link: %v", alone, err)
+		}
+		if _, err := os.Stat(filepath.Join(root, ".agents", "skills", ".sigdek")); !os.IsNotExist(err) {
+			t.Errorf("alone=%v: --remove left SigDek's folder behind the link: %v", alone, err)
+		}
+		if _, err := os.Stat(filepath.Join(root, ".agents", "skills", "mine", "SKILL.md")); !alone && err != nil {
+			t.Errorf("--remove touched the project's own skill: %v", err)
+		}
+	}
+}
+
+// Git answers nothing for a list with a path behind a link, so each is asked about.
+func TestIgnoredFilesAreNamedBesideALinkedSkillsFolder(t *testing.T) {
+	root, _ := linkedSkills(t)
+	os.WriteFile(filepath.Join(root, ".gitignore"), []byte(".sigdek/launch.sh\n"), 0o644)
+	if got := Ignored(root, Committed([]string{"claude-code"})); len(got) != 1 || got[0] != ".sigdek/launch.sh" {
+		t.Fatalf("ignored = %v, want only .sigdek/launch.sh", got)
+	}
+}

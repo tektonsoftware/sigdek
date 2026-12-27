@@ -12,7 +12,7 @@ Two kinds of action are recorded before they run, as Attempted.
 
 The first is an action that changes SigDek's own setup, such as deleting `.sigdek`, `sigdek logout` or editing the hook files. It may leave nothing behind to record it afterwards, so it is recorded when the agent asks to run it (it may still be declined, which leaves no later trace) and, on a signed-in machine, uploaded before the agent goes ahead, waiting at most about a second. If a hook still runs once it is done, a second record says whether it ran, failed or was refused.
 
-The second is a shell command that a Claude Code skill or slash command runs while it loads (`` !`command` `` in its file). Claude Code runs a hook before such a command and none after it, so its one record says Attempted, not that it ran: it may have failed, or Claude Code may have run none of the skill's commands because it refused one of them. A command a Block rule stops is recorded as blocked. This needs recorder 0.1.3 and Claude Code 2.1.332 or later. Older versions of Claude Code run these commands without telling SigDek, so they leave no record. In a project set up with `sigdek init`, Claude Code also has to trust the project's folder. It asks in an interactive session; a headless run (`claude -p`) doesn't ask, so in a folder you haven't trusted, these commands run unchecked and unrecorded.
+The second is a shell command that a Claude Code skill or slash command runs while it loads (`` !`command` `` in its file). Claude Code runs a hook before such a command and none after it, so its one record says Attempted, not that it ran: it may have failed, or Claude Code may have run none of the skill's commands because it refused one of them. A command a Block rule stops is recorded as blocked. This needs recorder 0.1.3 and Claude Code 2.1.332 or later. Older versions of Claude Code run these commands without telling SigDek, so they leave no record. In a project set up with `sigdek init`, Claude Code also has to trust the project's folder. It asks in an interactive session; a headless run (`claude -p`, or a program using the Claude Agent SDK) doesn't ask, so in a folder you haven't trusted, these commands run unchecked and unrecorded.
 
 Events that arrive but can't be recorded are listed in `~/.sigdek/errors.log`.
 
@@ -53,7 +53,7 @@ Two exceptions:
 
 ## Can be switched off by anyone using the machine
 
-Removing the hooks, uninstalling the plugin or setting `SIGDEK_BIN` stops recording. SigDek doesn't hide that: the built-in rules flag an agent editing SigDek's own setup, and the hosted Coverage report shows a machine that goes silent.
+Removing the hooks, uninstalling the plugin or setting `SIGDEK_BIN` stops recording. SigDek doesn't hide that: the built-in rules flag an agent editing SigDek's own setup (though not one that removes a project's whole `.claude/skills` folder, which holds the hook for commands a skill runs, or that turns a plugin off with `claude plugin disable`), and the hosted Coverage report shows a machine that goes silent.
 
 ## Fast
 

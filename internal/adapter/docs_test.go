@@ -315,7 +315,7 @@ func TestDocsMCPNames(t *testing.T) {
 func TestDocsSkillCommands(t *testing.T) {
 	const plugin = "plugins/claude-code/README.md"
 	docSays(t, "Shell commands that a Claude Code skill or slash command runs while it loads meet Block and Flag rules, and are recorded, only from recorder 0.1.3 with Claude Code 2.1.332 or later. Older versions of Claude Code run them without telling SigDek.", security, rulesDoc, plugin)
-	docSays(t, "a headless run (`claude -p`) doesn't ask, so in a folder you haven't trusted, these commands run unchecked and unrecorded.", security, rulesDoc, recording)
+	docSays(t, "a headless run (`claude -p`, or a program using the Claude Agent SDK) doesn't ask, so in a folder you haven't trusted, these commands run unchecked and unrecorded.", security, rulesDoc, recording)
 	docSays(t, "its one record says Attempted, not that it ran", recording)
 
 	in := map[string]any{"tool_name": "Bash", "tool_input": map[string]any{"command": "echo hello"}}
