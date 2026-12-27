@@ -4,8 +4,8 @@
 // (BB-RULE-1: Monitor and PowerShell once ran commands that no rule saw).
 //
 // It reads Claude Code's own tool list, input schemas included, by running `claude -p` against
-// a stand-in for the Messages API on 127.0.0.1 that records the request and answers "ok", so it
-// needs no API key and costs nothing. Every tool whose input has a string `command`, MCP tools
+// a stand-in for the Messages API (stand-in.mjs) that records the request and answers "ok", so
+// it needs no API key and costs nothing. Every tool whose input has a string `command`, MCP tools
 // aside, is then sent to the hook as a PreToolUse with a command the Block rule in
 // SIGDEK_HOME/rules.json refuses (see run.sh); the hook must refuse it and record it as a shell
 // action. It also checks that Monitor still names the WebSocket it watches as ws.url, the field
@@ -14,11 +14,11 @@
 //
 //   node scripts/agent-check/tools.mjs <SIGDEK_HOME> <scratch repo> <hook command and its arguments>
 //   e.g. node tools.mjs "$SIGDEK_HOME" "$repo" sh "$repo/.sigdek/launch.sh" hook claude-code
-import { spawn, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
-import http from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { runClaude } from "./stand-in.mjs";
 
 const [home, repo, ...hook] = process.argv.slice(2);
 if (!home || !repo || hook.length === 0) {
@@ -32,75 +32,17 @@ const check = (ok, what, detail = "") => {
   if (!ok) failed++;
 };
 
-// The stand-in Messages API: records each request's tools, answers every message with "ok".
-const tools = new Map();
-const server = http.createServer((req, res) => {
-  let body = "";
-  req.on("data", (c) => (body += c));
-  req.on("end", () => {
-    let j = {};
-    try {
-      j = JSON.parse(body);
-    } catch {}
-    for (const t of j.tools ?? []) if (t?.name) tools.set(t.name, t);
-    if (!req.url.startsWith("/v1/messages") || req.url.includes("count_tokens")) {
-      res.writeHead(200, { "content-type": "application/json" });
-      res.end(req.url.includes("count_tokens") ? '{"input_tokens":1}' : "{}");
-      return;
-    }
-    const msg = {
-      id: "msg_agent_check", type: "message", role: "assistant", model: j.model ?? "stand-in",
-      content: [{ type: "text", text: "ok" }], stop_reason: "end_turn", stop_sequence: null,
-      usage: { input_tokens: 1, output_tokens: 1 },
-    };
-    if (!j.stream) {
-      res.writeHead(200, { "content-type": "application/json" });
-      res.end(JSON.stringify(msg));
-      return;
-    }
-    res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" });
-    const send = (type, data) => res.write(`event: ${type}\ndata: ${JSON.stringify({ type, ...data })}\n\n`);
-    send("message_start", { message: { ...msg, content: [], stop_reason: null, usage: { input_tokens: 1, output_tokens: 0 } } });
-    send("content_block_start", { index: 0, content_block: { type: "text", text: "" } });
-    send("content_block_delta", { index: 0, delta: { type: "text_delta", text: "ok" } });
-    send("content_block_stop", { index: 0 });
-    send("message_delta", { delta: { stop_reason: "end_turn", stop_sequence: null }, usage: { output_tokens: 1 } });
-    send("message_stop", {});
-    res.end();
-  });
-});
-await new Promise((ok) => server.listen(0, "127.0.0.1", ok));
-
-// Claude Code in an empty folder with its own config folder, so no person's settings, plugins
-// or MCP servers change the list. Tool search off, so deferred tools (Monitor among them) are
-// sent with their schemas; the PowerShell tool on, as Windows can have it.
+// Claude Code in an empty folder, with tool search off, so deferred tools (Monitor among them)
+// are sent with their schemas, and the PowerShell tool on, as Windows can have it.
 const work = mkdtempSync(join(tmpdir(), "sigdek-tools-"));
-const env = {
-  PATH: process.env.PATH, HOME: process.env.HOME, TMPDIR: process.env.TMPDIR ?? tmpdir(),
-  ANTHROPIC_BASE_URL: `http://127.0.0.1:${server.address().port}`,
-  ANTHROPIC_API_KEY: "agent-check-stand-in", // not a key: the stand-in accepts anything
-  CLAUDE_CONFIG_DIR: join(work, "config"),
-  CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
-  ENABLE_TOOL_SEARCH: "false",
-  CLAUDE_CODE_USE_POWERSHELL_TOOL: "1",
-};
-const session = await new Promise((done) => {
-  const p = spawn("claude", ["-p", "Reply with the single word: ok", "--setting-sources", "project,local", "--strict-mcp-config", "--output-format", "json"],
-    { cwd: work, env, stdio: ["ignore", "pipe", "pipe"] });
-  let out = "";
-  p.stdout.on("data", (c) => (out += c));
-  p.stderr.on("data", (c) => (out += c));
-  const timer = setTimeout(() => p.kill(), 120_000);
-  p.on("error", (e) => (out += String(e)));
-  p.on("close", (code) => {
-    clearTimeout(timer);
-    done({ code, out });
-  });
+const session = await runClaude({
+  cwd: work,
+  prompt: "Reply with the single word: ok",
+  env: { ENABLE_TOOL_SEARCH: "false", CLAUDE_CODE_USE_POWERSHELL_TOOL: "1" },
 });
-server.close();
 rmSync(work, { recursive: true, force: true });
 
-const all = [...tools.values()];
+const all = [...session.tools.values()];
 check(all.length > 0, "Claude Code sent its tool list", `claude exited ${session.code}: ${session.out.slice(0, 300)}`);
 if (all.length === 0) process.exit(1);
 const deferred = all.filter((t) => t.defer_loading || /placeholder/i.test(t.name));

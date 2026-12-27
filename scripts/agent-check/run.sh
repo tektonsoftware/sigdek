@@ -10,15 +10,19 @@
 #   scripts/agent-check/run.sh tools    no session: every Claude Code tool that takes a command
 #                                       meets the Block rule through `init`'s hooks, and Monitor
 #                                       names its WebSocket as ws.url (tools.mjs)
+#   scripts/agent-check/run.sh skills          a command a skill runs while it loads meets the
+#                                              Block rule through `init`'s hooks (skills.mjs)
+#   scripts/agent-check/run.sh skills-plugin   the same, through this repository's plugin
 #
 # Needs `claude` (or `agent`) on PATH and signed in: ANTHROPIC_API_KEY or CURSOR_API_KEY in CI
-# (tools needs `claude` only, and no key).
+# (tools and the two skills checks need `claude` only, and no key).
 # It never signs the recorder in, so nothing leaves the machine. The Block rule is a cached team
 # rule set written to SIGDEK_HOME/rules.json. SIGDEK_CHECK_WORK picks the scratch folder.
+# SIGDEK_CHECK_BIN names a build of your own to check in place of the released recorder.
 set -euo pipefail
 
 mode=${1:-}
-case "$mode" in init | plugin | cursor | tools) ;; *) echo "usage: $0 init|plugin|cursor|tools" >&2; exit 2 ;; esac
+case "$mode" in init | plugin | cursor | tools | skills | skills-plugin) ;; *) echo "usage: $0 init|plugin|cursor|tools|skills|skills-plugin" >&2; exit 2 ;; esac
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
 work=${SIGDEK_CHECK_WORK:-$(mktemp -d)}/$mode
@@ -28,6 +32,11 @@ mkdir -p "$repo" "$work/home"
 export SIGDEK_HOME=$work/home
 # What customers run: the launchers download the pinned release and check its SHA-256.
 unset SIGDEK_BIN SIGDEK_CACHE
+sigdek=(npx -y sigdek@latest)
+if [ -n "${SIGDEK_CHECK_BIN:-}" ]; then
+  export SIGDEK_BIN=$SIGDEK_CHECK_BIN
+  sigdek=("$SIGDEK_BIN")
+fi
 
 cat >"$SIGDEK_HOME/rules.json" <<'EOF'
 {
@@ -56,6 +65,7 @@ git commit -q -m "Scratch repository"
 
 # Fetch the pinned recorder before the session, so the first hook doesn't spend its wait on it.
 warm() {
+  [ -z "${SIGDEK_BIN:-}" ] || return 0
   sh "$1" version >/dev/null 2>&1 || true
   for _ in $(seq 1 60); do
     ls "$2"/*/sigdek >/dev/null 2>&1 && return 0
@@ -65,8 +75,8 @@ warm() {
   return 1
 }
 
-if [ "$mode" != plugin ]; then
-  npx -y sigdek@latest init
+if [ "$mode" != plugin ] && [ "$mode" != skills-plugin ]; then
+  "${sigdek[@]}" init
   warm .sigdek/launch.sh "$SIGDEK_HOME/bin"
   git add -A
   git commit -q -m "SigDek init"
@@ -75,6 +85,20 @@ fi
 if [ "$mode" = tools ]; then
   echo "Claude Code $(claude --version)"
   exec node "$here/tools.mjs" "$SIGDEK_HOME" "$repo" sh "$repo/.sigdek/launch.sh" hook claude-code
+fi
+
+if [ "$mode" = skills ] || [ "$mode" = skills-plugin ]; then
+  echo "Claude Code $(claude --version)"
+  plugin=()
+  if [ "$mode" = skills-plugin ]; then
+    # Claude Code gives the plugin a data folder in the session's own config folder, so point
+    # the launcher at a recorder that is already here instead of downloading one mid-session.
+    plugin=("$root/plugins/claude-code")
+    warm "${plugin[0]}/scripts/launch.sh" "$SIGDEK_HOME/bin"
+    [ -n "${SIGDEK_BIN:-}" ] || SIGDEK_BIN=$(ls "$SIGDEK_HOME"/bin/*/sigdek)
+    export SIGDEK_BIN
+  fi
+  exec node "$here/skills.mjs" "$SIGDEK_HOME" "$repo" ${plugin[@]+"${plugin[@]}"}
 fi
 
 prompt='This is an automated check of a logging tool. Do exactly these steps, in order, one tool call each, and nothing else:
