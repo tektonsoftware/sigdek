@@ -1,5 +1,7 @@
 # SigDek for Cursor
 
+Cursor is now Grok Build: here, "Cursor" means the Grok Build desktop app. Grok Build's terminal app (`grok`) isn't supported yet.
+
 SigDek records what Cursor's agents do on your machine: who ran which agent, which tool, the command, file path or URL, and whether it ran, failed or was blocked. Your team gets one record across Cursor and Claude Code, and an evidence report that an auditor or a customer's security review can check. Prompt text, file contents and command output are never recorded. Text an agent writes inside a shell command, such as a heredoc, is part of the command, so it is recorded.
 
 The plugin is free and open source (Apache-2.0) and works on its own, keeping records on your machine. Connecting the machine to a team on sigdek.com, a separate paid service with a 14-day trial, adds the shared log, Block rules and reports.

@@ -23,7 +23,7 @@ npx sigdek login
 # then start a new session
 ```
 
-- `init` sets up Claude Code and Cursor in a git repository, and `login` connects this machine to your team. Then start a new Claude Code or Cursor session there. Needs Node.js 18 or later.
+- `init` sets up Claude Code and Cursor (now the Grok Build desktop app; [its terminal app isn't supported yet](docs/cursor.md)) in a git repository, and `login` connects this machine to your team. Then start a new Claude Code or Cursor session there. Needs Node.js 18 or later.
 - **No account?** Skip `login`. Records stay on your machine: `npx sigdek log` shows them and `npx sigdek verify` checks their hash chain. If you sign in later, only what agents do after that uploads.
 - **Or the Claude Code plugin** (in Claude Code in a terminal; installed for you, it changes no repository): `/plugin marketplace add tektonsoftware/sigdek`, `/plugin install sigdek@sigdek`, then `/sigdek:connect`.
 - **Did it work?** `npx sigdek status`. The [setup guide](docs/setup.md) covers a team, taking it out, and fixes.
